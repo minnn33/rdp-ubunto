@@ -8,21 +8,82 @@ jobs:
     steps:
       - name: Install Desktop Environment & VNC
         run: |
+          set -euo pipefail
+
           sudo apt update
           sudo apt install xfce4 xfce4-goodies tightvncserver git -y
+
+          if [ -z "$VNC_PASSWORD" ]; then
+            echo "::error::VNC_PASSWORD secret is not set"
+            exit 1
+          fi
+
+          mkdir -p ~/.vnc
+          echo "$VNC_PASSWORD" | vncpasswd -f > ~/.vnc/passwd
+          chmod 600 ~/.vnc/passwd
+
           vncserver :1
           vncserver -kill :1
-          mkdir -p ~/.vnc
-          echo "#!/bin/bash
+
+          cat > ~/.vnc/xstartup << 'XSTARTUP'
+          #!/bin/bash
           xrdb $HOME/.Xresources
-          startxfce4 &" > ~/.vnc/xstartup
+          startxfce4 &
+          XSTARTUP
           chmod +x ~/.vnc/xstartup
+
           vncserver :1 -geometry 1280x720 -depth 24
+
+          if ! pgrep -f "Xtightvnc :1" > /dev/null; then
+            echo "::error::VNC server failed to start on display :1"
+            exit 1
+          fi
+          echo "VNC server is running on display :1"
+        env:
+          VNC_PASSWORD: ${{ secrets.VNC_PASSWORD }}
 
       - name: Setup noVNC Server
         run: |
+          set -euo pipefail
+
           git clone https://github.com/novnc/noVNC.git ~/noVNC
           git clone https://github.com/novnc/websockify ~/noVNC/utils/websockify
-          nohup ~/noVNC/utils/launch.sh --vnc localhost:5901 --listen 6080 &
-          sleep 10
-          nohup ssh -o StrictHostKeyChecking=no -R 80:localhost:6080 serveo.net &
+
+          nohup ~/noVNC/utils/launch.sh --vnc localhost:5901 --listen 6080 > /tmp/novnc.log 2>&1 &
+          NOVNC_PID=$!
+          sleep 5
+
+          if ! kill -0 "$NOVNC_PID" 2>/dev/null; then
+            echo "::error::noVNC server failed to start"
+            cat /tmp/novnc.log
+            exit 1
+          fi
+          echo "noVNC server is running (PID $NOVNC_PID)"
+
+      - name: Expose via Serveo Tunnel
+        run: |
+          set -euo pipefail
+
+          nohup ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=60 -R 80:localhost:6080 serveo.net > /tmp/serveo.log 2>&1 &
+          SERVEO_PID=$!
+
+          for i in $(seq 1 6); do
+            sleep 5
+            if SERVEO_URL=$(grep -oE 'https?://[a-zA-Z0-9.-]+\.serveo\.net' /tmp/serveo.log); then
+              echo "Access URL: $SERVEO_URL"
+              break
+            fi
+            echo "Waiting for Serveo tunnel URL... (attempt $i/6)"
+          done
+
+          if ! kill -0 "$SERVEO_PID" 2>/dev/null; then
+            echo "::error::Serveo SSH tunnel process died unexpectedly"
+            cat /tmp/serveo.log
+            exit 1
+          fi
+
+          if [ -z "${SERVEO_URL:-}" ]; then
+            echo "::warning::Could not extract Serveo tunnel URL from logs. Tunnel may still be establishing."
+            echo "Serveo log contents:"
+            cat /tmp/serveo.log
+          fi

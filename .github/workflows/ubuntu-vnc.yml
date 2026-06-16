@@ -9,36 +9,85 @@ jobs:
     steps:
       - name: Install Desktop Environment & VNC
         run: |
+          set -euo pipefail
+
           sudo apt update
           sudo apt install xfce4 xfce4-goodies tightvncserver git wget python3 -y
 
-          # إعداد كلمة المرور
+          if [ -z "$VNC_PASSWORD" ]; then
+            echo "::error::VNC_PASSWORD secret is not set"
+            exit 1
+          fi
+
           mkdir -p ~/.vnc
-          echo "${{ secrets.VNC_PASSWORD }}" | vncpasswd -f > ~/.vnc/passwd
+          echo "$VNC_PASSWORD" | vncpasswd -f > ~/.vnc/passwd
           chmod 600 ~/.vnc/passwd
 
-          # تشغيل VNC أول مرة
           vncserver :1
           vncserver -kill :1
 
-          echo "#!/bin/bash
-          xrdb \$HOME/.Xresources
-          startxfce4 &" > ~/.vnc/xstartup
+          cat > ~/.vnc/xstartup << 'XSTARTUP'
+          #!/bin/bash
+          xrdb $HOME/.Xresources
+          startxfce4 &
+          XSTARTUP
           chmod +x ~/.vnc/xstartup
 
           vncserver :1 -geometry 1280x720 -depth 24
 
+          if ! pgrep -f "Xtightvnc :1" > /dev/null; then
+            echo "::error::VNC server failed to start on display :1"
+            exit 1
+          fi
+          echo "VNC server is running on display :1"
+        env:
+          VNC_PASSWORD: ${{ secrets.VNC_PASSWORD }}
+
       - name: Setup noVNC Server
         run: |
+          set -euo pipefail
+
           git clone https://github.com/novnc/noVNC.git ~/noVNC
           git clone https://github.com/novnc/websockify ~/noVNC/utils/websockify
-          nohup ~/noVNC/utils/websockify/run 6080 localhost:5901 &
+
+          nohup ~/noVNC/utils/websockify/run 6080 localhost:5901 > /tmp/websockify.log 2>&1 &
+          WEBSOCKIFY_PID=$!
+          sleep 3
+
+          if ! kill -0 "$WEBSOCKIFY_PID" 2>/dev/null; then
+            echo "::error::websockify failed to start"
+            cat /tmp/websockify.log
+            exit 1
+          fi
+          echo "websockify is running (PID $WEBSOCKIFY_PID)"
 
       - name: Expose noVNC via TryCloudflare
         run: |
+          set -euo pipefail
+
           wget -O cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
           chmod +x cloudflared
+
           nohup ./cloudflared tunnel --url http://localhost:6080 > cloudflare.log 2>&1 &
-          sleep 10
-          echo "🌐 رابط الوصول:"
-          cat cloudflare.log | grep -o 'https://[0-9a-zA-Z.-]*\.trycloudflare.com' || echo "❌ لم يتم العثور على الرابط"
+          CF_PID=$!
+
+          for i in $(seq 1 6); do
+            sleep 5
+            if TUNNEL_URL=$(grep -o 'https://[0-9a-zA-Z.-]*\.trycloudflare.com' cloudflare.log); then
+              echo "Access URL: $TUNNEL_URL"
+              break
+            fi
+            echo "Waiting for tunnel URL... (attempt $i/6)"
+          done
+
+          if ! kill -0 "$CF_PID" 2>/dev/null; then
+            echo "::error::cloudflared process died unexpectedly"
+            cat cloudflare.log
+            exit 1
+          fi
+
+          if [ -z "${TUNNEL_URL:-}" ]; then
+            echo "::error::Failed to obtain TryCloudflare tunnel URL after 30s"
+            cat cloudflare.log
+            exit 1
+          fi
