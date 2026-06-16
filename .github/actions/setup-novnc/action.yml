@@ -1,0 +1,26 @@
+name: Setup noVNC
+description: Clone noVNC + websockify and start the WebSocket proxy.
+
+inputs:
+  vnc-port:
+    description: Local VNC port to proxy.
+    required: false
+    default: "5901"
+  listen-port:
+    description: HTTP port noVNC listens on.
+    required: false
+    default: "6080"
+
+runs:
+  using: composite
+  steps:
+    - name: Clone noVNC & websockify
+      shell: bash
+      run: |
+        git clone https://github.com/novnc/noVNC.git ~/noVNC
+        git clone https://github.com/novnc/websockify ~/noVNC/utils/websockify
+
+    - name: Start noVNC proxy
+      shell: bash
+      run: |
+        nohup ~/noVNC/utils/websockify/run ${{ inputs.listen-port }} localhost:${{ inputs.vnc-port }} &
