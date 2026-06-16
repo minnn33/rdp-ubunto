@@ -1,0 +1,23 @@
+name: Setup Cloudflared
+description: Download the latest cloudflared binary and optionally move it to PATH.
+
+inputs:
+  install-to-path:
+    description: If "true", moves the binary to /usr/local/bin/.
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Download cloudflared
+      shell: bash
+      run: |
+        wget -q -O cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+        chmod +x cloudflared
+
+    - name: Move to PATH
+      if: inputs.install-to-path == 'true'
+      shell: bash
+      run: |
+        sudo mv cloudflared /usr/local/bin/

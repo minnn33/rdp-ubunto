@@ -1,0 +1,52 @@
+name: Setup VNC Desktop
+description: Install XFCE desktop environment, configure and start a VNC server.
+
+inputs:
+  vnc-password:
+    description: VNC password (piped to vncpasswd -f). Leave empty to skip password setup.
+    required: false
+    default: ""
+  extra-packages:
+    description: Space-separated list of additional apt packages to install alongside the desktop environment.
+    required: false
+    default: ""
+  geometry:
+    description: VNC screen resolution.
+    required: false
+    default: "1280x720"
+
+runs:
+  using: composite
+  steps:
+    - name: Install Desktop Environment & VNC
+      shell: bash
+      run: |
+        sudo apt update
+        sudo apt install -y xfce4 xfce4-goodies tightvncserver ${{ inputs.extra-packages }}
+
+    - name: Configure VNC password
+      if: inputs.vnc-password != ''
+      shell: bash
+      run: |
+        mkdir -p ~/.vnc
+        echo "${{ inputs.vnc-password }}" | vncpasswd -f > ~/.vnc/passwd
+        chmod 600 ~/.vnc/passwd
+
+    - name: Initialise VNC & write xstartup
+      shell: bash
+      run: |
+        mkdir -p ~/.vnc
+        vncserver :1
+        vncserver -kill :1
+
+        cat > ~/.vnc/xstartup << 'EOF'
+        #!/bin/bash
+        xrdb $HOME/.Xresources
+        startxfce4 &
+        EOF
+        chmod +x ~/.vnc/xstartup
+
+    - name: Start VNC server
+      shell: bash
+      run: |
+        vncserver :1 -geometry ${{ inputs.geometry }} -depth 24

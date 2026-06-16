@@ -7,37 +7,23 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: تثبيت سطح المكتب + Wine + VNC
-        run: |
-          sudo dpkg --add-architecture i386
-          sudo apt update
-          sudo apt install xfce4 xfce4-goodies tightvncserver wine64 wine32 wget unzip -y
+      - uses: actions/checkout@v4
 
-          # إعداد كلمة مرور VNC
-          mkdir -p ~/.vnc
-          echo "${{ secrets.VNC_PASSWORD }}" | vncpasswd -f > ~/.vnc/passwd
-          chmod 600 ~/.vnc/passwd
+      - name: Add i386 architecture for Wine
+        run: sudo dpkg --add-architecture i386
 
-          # تشغيل VNC لأول مرة
-          vncserver :1
-          vncserver -kill :1
+      - name: Setup VNC Desktop
+        uses: ./.github/actions/setup-vnc
+        with:
+          vnc-password: ${{ secrets.VNC_PASSWORD }}
+          extra-packages: wine64 wine32 wget unzip
 
-          # ملف بدء تشغيل VNC ببيئة XFCE4
-          echo "#!/bin/bash
-          xrdb \$HOME/.Xresources
-          startxfce4 &" > ~/.vnc/xstartup
-          chmod +x ~/.vnc/xstartup
+      - name: Install Cloudflared
+        uses: ./.github/actions/setup-cloudflared
+        with:
+          install-to-path: "true"
 
-          # تشغيل VNC مع تحديد الأبعاد
-          vncserver :1 -geometry 1280x720 -depth 24
-
-      - name: تثبيت Cloudflared
-        run: |
-          wget -O cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
-          chmod +x cloudflared
-          sudo mv cloudflared /usr/local/bin/
-
-      - name: تشغيل Cloudflare Tunnel
+      - name: Start Cloudflare Tunnel
         run: |
           echo "✅ بدء Cloudflare Tunnel على المنفذ 5901 ..."
           cloudflared tunnel --no-autoupdate run --token ${{ secrets.CLOUDFLARED_TOKEN }} > cf.log 2>&1 &
