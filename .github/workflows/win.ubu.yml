@@ -7,40 +7,77 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: تثبيت سطح المكتب + Wine + VNC
+      - name: Install Desktop + Wine + VNC
         run: |
+          set -euo pipefail
+
           sudo dpkg --add-architecture i386
           sudo apt update
           sudo apt install xfce4 xfce4-goodies tightvncserver wine64 wine32 wget unzip -y
 
-          # إعداد كلمة مرور VNC
+          if [ -z "$VNC_PASSWORD" ]; then
+            echo "::error::VNC_PASSWORD secret is not set"
+            exit 1
+          fi
+
           mkdir -p ~/.vnc
-          echo "${{ secrets.VNC_PASSWORD }}" | vncpasswd -f > ~/.vnc/passwd
+          echo "$VNC_PASSWORD" | vncpasswd -f > ~/.vnc/passwd
           chmod 600 ~/.vnc/passwd
 
-          # تشغيل VNC لأول مرة
           vncserver :1
           vncserver -kill :1
 
-          # ملف بدء تشغيل VNC ببيئة XFCE4
-          echo "#!/bin/bash
-          xrdb \$HOME/.Xresources
-          startxfce4 &" > ~/.vnc/xstartup
+          cat > ~/.vnc/xstartup << 'XSTARTUP'
+          #!/bin/bash
+          xrdb $HOME/.Xresources
+          startxfce4 &
+          XSTARTUP
           chmod +x ~/.vnc/xstartup
 
-          # تشغيل VNC مع تحديد الأبعاد
           vncserver :1 -geometry 1280x720 -depth 24
 
-      - name: تثبيت Cloudflared
+          if ! pgrep -f "Xtightvnc :1" > /dev/null; then
+            echo "::error::VNC server failed to start on display :1"
+            exit 1
+          fi
+          echo "VNC server is running on display :1"
+        env:
+          VNC_PASSWORD: ${{ secrets.VNC_PASSWORD }}
+
+      - name: Install Cloudflared
         run: |
+          set -euo pipefail
+
           wget -O cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
           chmod +x cloudflared
           sudo mv cloudflared /usr/local/bin/
 
-      - name: تشغيل Cloudflare Tunnel
+          if ! cloudflared version; then
+            echo "::error::cloudflared installation failed"
+            exit 1
+          fi
+
+      - name: Start Cloudflare Tunnel
         run: |
-          echo "✅ بدء Cloudflare Tunnel على المنفذ 5901 ..."
-          cloudflared tunnel --no-autoupdate run --token ${{ secrets.CLOUDFLARED_TOKEN }} > cf.log 2>&1 &
+          set -euo pipefail
+
+          if [ -z "$CLOUDFLARED_TOKEN" ]; then
+            echo "::error::CLOUDFLARED_TOKEN secret is not set"
+            exit 1
+          fi
+
+          echo "Starting Cloudflare Tunnel on port 5901..."
+          cloudflared tunnel --no-autoupdate run --token "$CLOUDFLARED_TOKEN" > cf.log 2>&1 &
+          CF_PID=$!
           sleep 15
-          echo "📡 سجل Cloudflare:"
-          cat cf.log || true
+
+          if ! kill -0 "$CF_PID" 2>/dev/null; then
+            echo "::error::cloudflared tunnel process died unexpectedly"
+            cat cf.log
+            exit 1
+          fi
+
+          echo "Cloudflare tunnel log:"
+          cat cf.log
+        env:
+          CLOUDFLARED_TOKEN: ${{ secrets.CLOUDFLARED_TOKEN }}
