@@ -2,6 +2,8 @@ name: Ubuntu VNC
 
 on: [workflow_dispatch]
 
+permissions: {}
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -10,19 +12,35 @@ jobs:
         run: |
           sudo apt update
           sudo apt install xfce4 xfce4-goodies tightvncserver git -y
+
+          # Set VNC password from secret
+          mkdir -p ~/.vnc
+          echo "${VNC_PASSWORD}" | vncpasswd -f > ~/.vnc/passwd
+          chmod 600 ~/.vnc/passwd
+
           vncserver :1
           vncserver -kill :1
-          mkdir -p ~/.vnc
+
           echo "#!/bin/bash
-          xrdb $HOME/.Xresources
+          xrdb \$HOME/.Xresources
           startxfce4 &" > ~/.vnc/xstartup
           chmod +x ~/.vnc/xstartup
           vncserver :1 -geometry 1280x720 -depth 24
+        env:
+          VNC_PASSWORD: ${{ secrets.VNC_PASSWORD }}
 
       - name: Setup noVNC Server
         run: |
-          git clone https://github.com/novnc/noVNC.git ~/noVNC
-          git clone https://github.com/novnc/websockify ~/noVNC/utils/websockify
+          git clone --depth 1 --branch v1.5.0 https://github.com/novnc/noVNC.git ~/noVNC
+          git clone --depth 1 --branch v0.12.0 https://github.com/novnc/websockify ~/noVNC/utils/websockify
           nohup ~/noVNC/utils/launch.sh --vnc localhost:5901 --listen 6080 &
           sleep 10
-          nohup ssh -o StrictHostKeyChecking=no -R 80:localhost:6080 serveo.net &
+
+      - name: Expose noVNC via TryCloudflare
+        run: |
+          wget -q -O cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x cloudflared
+          nohup ./cloudflared tunnel --url http://localhost:6080 > cloudflare.log 2>&1 &
+          sleep 10
+          echo "Access URL:"
+          grep -o 'https://[0-9a-zA-Z.-]*\.trycloudflare.com' cloudflare.log || echo "Tunnel URL not found"

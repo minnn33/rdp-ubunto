@@ -2,45 +2,46 @@ name: Windows-like Desktop (Cloudflare Tunnel)
 
 on: [workflow_dispatch]
 
+permissions: {}
+
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: تثبيت سطح المكتب + Wine + VNC
+      - name: Install Desktop + Wine + VNC
         run: |
           sudo dpkg --add-architecture i386
           sudo apt update
           sudo apt install xfce4 xfce4-goodies tightvncserver wine64 wine32 wget unzip -y
 
-          # إعداد كلمة مرور VNC
           mkdir -p ~/.vnc
-          echo "${{ secrets.VNC_PASSWORD }}" | vncpasswd -f > ~/.vnc/passwd
+          echo "${VNC_PASSWORD}" | vncpasswd -f > ~/.vnc/passwd
           chmod 600 ~/.vnc/passwd
 
-          # تشغيل VNC لأول مرة
           vncserver :1
           vncserver -kill :1
 
-          # ملف بدء تشغيل VNC ببيئة XFCE4
           echo "#!/bin/bash
           xrdb \$HOME/.Xresources
           startxfce4 &" > ~/.vnc/xstartup
           chmod +x ~/.vnc/xstartup
 
-          # تشغيل VNC مع تحديد الأبعاد
           vncserver :1 -geometry 1280x720 -depth 24
+        env:
+          VNC_PASSWORD: ${{ secrets.VNC_PASSWORD }}
 
-      - name: تثبيت Cloudflared
+      - name: Install Cloudflared
         run: |
-          wget -O cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          wget -q -O cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
           chmod +x cloudflared
           sudo mv cloudflared /usr/local/bin/
 
-      - name: تشغيل Cloudflare Tunnel
+      - name: Start Cloudflare Tunnel
         run: |
-          echo "✅ بدء Cloudflare Tunnel على المنفذ 5901 ..."
-          cloudflared tunnel --no-autoupdate run --token ${{ secrets.CLOUDFLARED_TOKEN }} > cf.log 2>&1 &
+          echo "Starting Cloudflare Tunnel on port 5901 ..."
+          cloudflared tunnel --no-autoupdate run --token "${CLOUDFLARED_TOKEN}" > cf.log 2>&1 &
           sleep 15
-          echo "📡 سجل Cloudflare:"
-          cat cf.log || true
+          echo "Cloudflare tunnel started."
+        env:
+          CLOUDFLARED_TOKEN: ${{ secrets.CLOUDFLARED_TOKEN }}
